@@ -1,0 +1,23 @@
+diff --git a/Jellyfin.Server.Implementations/Item/BaseItemRepository.cs b/Jellyfin.Server.Implementations/Item/BaseItemRepository.cs
+index 676c194..bf42f71 100644
+--- a/Jellyfin.Server.Implementations/Item/BaseItemRepository.cs
++++ b/Jellyfin.Server.Implementations/Item/BaseItemRepository.cs
+@@ -2500,7 +2500,17 @@ public sealed class BaseItemRepository
+ 
+         if (filter.AncestorIds.Length > 0)
+         {
+-            baseQuery = baseQuery.Where(e => e.Parents!.Any(f => filter.AncestorIds.Contains(f.ParentItemId)));
++            // JB11 backport of 12.0 PR #16062 query inversion (2026-06-04):
++            // e.Parents!.Any(...) translates to a correlated EXISTS that probes
++            // AncestorIds once per BaseItems row (cost ~ whole DB, ~1.8s/folder
++            // at 640K items). Expressing the same predicate as an uncorrelated
++            // IN-subquery lets SQLite drive from IX_AncestorIds_ParentItemId
++            // (cost ~ folder size, ~0.04s). Identical semantics, 50x faster.
++            var ancestorIds = filter.AncestorIds;
++            baseQuery = baseQuery.Where(e => context.AncestorIds
++                .Where(f => ancestorIds.Contains(f.ParentItemId))
++                .Select(f => f.ItemId)
++                .Contains(e.Id));
+         }
+ 
+         if (!string.IsNullOrWhiteSpace(filter.AncestorWithPresentationUniqueKey))
